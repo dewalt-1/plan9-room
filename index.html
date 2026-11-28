@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Computer Room: Plan 9</title>
+<link rel="icon" href="data:,">
+<style>
+    html, body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+    }
+    #screen {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform-origin: 0 0;
+    }
+    #screen canvas {
+        display: block;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+    }
+    #screen > div {
+        /* the text screen while the PC starts */
+        white-space: pre;
+        font: 14px monospace;
+        line-height: 14px;
+        color: #aaa;
+    }
+    #loading, #help {
+        position: fixed;
+        font: 12px/1.4 monospace;
+        color: #000;
+        background: #fff;
+        border: 1px solid #000;
+        padding: 2px 8px;
+        z-index: 10;
+    }
+    #loading {
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        font-size: 16px;
+        text-align: center;
+        padding: 12px 20px;
+    }
+    #help {
+        right: 8px;
+        bottom: 8px;
+        opacity: 0.6;
+        pointer-events: none;
+    }
+    body.locked #help {
+        display: none;
+    }
+</style>
+<script src="v86/libv86.js"></script>
+</head>
+<body>
+    <div id="screen">
+        <div></div>
+        <canvas></canvas>
+    </div>
+    <div id="loading">loading Plan 9&hellip;</div>
+    <div id="help">click the screen to use the mouse &middot; Esc to get the mouse back<br>
+        Alt+click = middle button &middot; Cmd+click or Ctrl+click = right button</div>
+<script>
+    var setup = location.search.indexOf("setup") >= 0;
+
+    var emulator = new V86({
+        wasm_path: "v86/v86.wasm",
+        bios: { url: "bios/seabios.bin" },
+        vga_bios: { url: "bios/vgabios.bin" },
+        memory_size: 128 * 1024 * 1024,
+        vga_memory_size: 8 * 1024 * 1024,
+        // The 9front CD image, split into 1 MB parts. Only the parts that are
+        // needed are downloaded, when they are needed.
+        hda: {
+            url: "images/9front/.iso.zst",
+            size: 494673920, // set by setup.sh
+            async: true,
+            fixed_chunk_size: 1024 * 1024,
+            use_parts: true,
+        },
+        // A saved state: Plan 9 is already running when the page opens.
+        initial_state: setup ? undefined : { url: "images/9front-state.bin.zst" },
+        acpi: true,
+        disable_speaker: true,
+        screen_container: document.getElementById("screen"),
+        autostart: true,
+    });
+    window.emulator = emulator;
+
+    emulator.add_listener("emulator-ready", function() {
+        document.getElementById("loading").remove();
+    });
+
+    // Scale the Plan 9 screen to fit the browser window.
+    var screenSize = [640, 400], scale = 1;
+    function fit() {
+        var el = document.getElementById("screen");
+        scale = Math.min(innerWidth / screenSize[0], innerHeight / screenSize[1]);
+        el.style.transform = "scale(" + scale + ") translate(-50%, -50%)";
+    }
+    emulator.add_listener("screen-set-size", function(size) {
+        screenSize = [size[0], size[1]];
+        fit();
+    });
+    addEventListener("resize", fit);
+    fit();
+
+    // ---- Mouse ----
+    // Plan 9 uses three mouse buttons. Laptops have one or two, so:
+    // Alt (Option) + click is the middle button, Cmd + click or Ctrl + click is the right button.
+    // The PC only gets mouse movements, not positions, so the browser's own pointer
+    // is hidden while the mouse is in use (pointer lock). Esc gives it back.
+    var buttons = [false, false, false];
+    var pressedAs = {};
+    var catching = false, noLock = false;
+    function onScreen(e) {
+        return document.pointerLockElement || document.getElementById("screen").contains(e.target);
+    }
+    function click(e, down) {
+        if (!onScreen(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (down && !document.pointerLockElement && !noLock) {
+            catching = true; // this click only catches the mouse
+            try {
+                var locking = emulator.lock_mouse();
+                if (locking && locking.catch) locking.catch(lockFailed);
+            } catch (error) {
+                lockFailed();
+            }
+            return;
+        }
+        if (!down && catching) { catching = false; return; }
+        var button;
+        if (down) {
+            button = e.button;
+            if (button === 0 && e.altKey) button = 1;
+            else if (button === 0 && (e.metaKey || e.ctrlKey)) button = 2;
+            pressedAs[e.button] = button;
+        } else {
+            button = e.button in pressedAs ? pressedAs[e.button] : e.button;
+            delete pressedAs[e.button];
+        }
+        if (button > 2) return;
+        buttons[button] = down;
+        emulator.bus.send("mouse-click", buttons.slice());
+    }
+    // Movements are divided by the screen scale, so the Plan 9 pointer moves
+    // as far on the screen as the hand moves the mouse.
+    var restX = 0, restY = 0;
+    addEventListener("mousemove", function(e) {
+        if (!onScreen(e)) return;
+        e.stopImmediatePropagation();
+        if (!emulator.is_running()) return;
+        restX += e.movementX / scale;
+        restY += e.movementY / scale;
+        var dx = Math.trunc(restX), dy = Math.trunc(restY);
+        restX -= dx; restY -= dy;
+        if (dx || dy) emulator.bus.send("mouse-delta", [dx, -dy]);
+    }, true);
+    addEventListener("mousedown", function(e) { click(e, true); }, true);
+    addEventListener("mouseup", function(e) { click(e, false); }, true);
+    addEventListener("contextmenu", function(e) { if (onScreen(e)) e.preventDefault(); }, true);
+    document.addEventListener("pointerlockchange", function() {
+        document.body.classList.toggle("locked", !!document.pointerLockElement);
+        if (!document.pointerLockElement && (buttons[0] || buttons[1] || buttons[2])) {
+            buttons = [false, false, false];
+            emulator.bus.send("mouse-click", buttons.slice());
+        }
+    });
+    // Browsers that refuse pointer lock: clicks go to Plan 9 straight away.
+    function lockFailed() {
+        noLock = true;
+        catching = false;
+        // only the Plan 9 pointer is shown over the screen
+        document.getElementById("screen").style.cursor = "none";
+        document.getElementById("help").textContent = "Alt+click = middle button · Cmd+click or Ctrl+click = right button";
+    }
+    document.addEventListener("pointerlockerror", lockFailed);
+
+    // ---- Keyboard ----
+    // The PC expects a US keyboard. Typed characters are sent as characters, so
+    // every keyboard layout types what is printed on its keys.
+    var CTRL = 0x1d, ALT = 0x38, RELEASE = 0x80;
+    // Plan 9 types letters that are not on a US keyboard with Alt and two characters.
+    var compose = { "ä": '"a', "ö": '"o', "ü": '"u', "Ä": '"A', "Ö": '"O', "Ü": '"U', "ß": "ss", "é": "'e", "è": "`e" };
+    var modifiers = { Shift: 1, Alt: 1, AltGraph: 1, Meta: 1, Control: 1, CapsLock: 1, Dead: 1, OS: 1 };
+    function isAscii(key) { return key.length === 1 && key >= " " && key <= "~"; }
+    function stop(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+
+    // Plan 9 loses keys that arrive all at once, so they are sent one at a time.
+    // Each item is a character or a list of scancodes.
+    var queue = [];
+    function send(item) {
+        queue.push(item);
+        if (queue.length === 1) next();
+    }
+    function next() {
+        var item = queue[0];
+        if (typeof item === "string") emulator.keyboard_send_text(item);
+        else emulator.keyboard_send_scancodes(item);
+        setTimeout(function() {
+            queue.shift();
+            if (queue.length) next();
+        }, 12);
+    }
+    function type(text) {
+        for (var i = 0; i < text.length; i++) send(text[i]);
+    }
+
+    addEventListener("keydown", function(e) {
+        var key = e.key;
+        var shortcut = e.metaKey || (e.ctrlKey && !e.altKey); // Ctrl+Alt is AltGr on Windows
+        // Paste: let the browser paste, the text is typed in below.
+        if (shortcut && key.toLowerCase() === "v") { e.stopImmediatePropagation(); return; }
+        // Cmd shortcuts stay with the browser (Cmd+R, Cmd+W, ...).
+        if (e.metaKey) { e.stopImmediatePropagation(); return; }
+        if (key in modifiers) { stop(e); return; }
+        if (e.ctrlKey && !e.altKey && /^[a-z]$/i.test(key)) {
+            // Ctrl + letter, e.g. Ctrl+U deletes the line, Ctrl+W deletes a word
+            stop(e);
+            send([CTRL]);
+            send(key.toLowerCase());
+            send([CTRL | RELEASE]);
+            return;
+        }
+        if (isAscii(key)) { stop(e); send(key); return; }
+        if (key in compose) {
+            stop(e);
+            send([ALT, ALT | RELEASE]);
+            type(compose[key]);
+            return;
+        }
+        if (key.length === 1) { stop(e); return; } // other characters: nothing
+        // Enter, Backspace, Tab, Esc, arrow keys and so on go to the PC as they are.
+    }, true);
+
+    addEventListener("keyup", function(e) {
+        var key = e.key;
+        if (e.metaKey || key in modifiers || key.length === 1 || key in compose) stop(e);
+    }, true);
+
+    // Pasted text is typed into Plan 9, one character after the other.
+    document.addEventListener("paste", function(e) {
+        var text = (e.clipboardData || window.clipboardData).getData("text");
+        if (!text) return;
+        e.preventDefault();
+        type(text.replace(/\r\n?/g, "\n").replace(/\t/g, "    "));
+    });
+</script>
+</body>
+</html>
