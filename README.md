@@ -24,6 +24,132 @@ Plan 9 uses three mouse buttons:
 - **Ctrl + letter** goes to Plan 9, for example Ctrl+U deletes the line, Ctrl+W deletes a word.
 - **Cmd + letter** stays with the browser (Cmd+R reloads the page).
 
+## Examples
+
+Click the white terminal window, type a command and press Enter.
+Longer examples can be copied from here and pasted with Cmd+V.
+
+### Commands
+
+```
+date
+cal
+echo '2+2*3' | hoc
+lc /bin/games
+ps
+```
+
+![date, cal and hoc in the terminal](pictures/commands.png)
+
+| Command | What it does |
+|---|---|
+| `date` | prints the date and time |
+| `cal` | prints a calendar for this month |
+| `hoc` | a calculator |
+| `lc` | lists files in columns |
+| `ps` | lists the running programs |
+
+The date is the moment the saved state was made, so it is not today's date.
+
+### Everything is a file
+
+In Plan 9 the window, the clipboard and the system settings are files.
+Read them with `cat`, change them with `echo`.
+
+```
+cat /env/user
+echo -n hello >/dev/label
+echo copied >/dev/snarf
+cat /dev/snarf
+ns | sed 4q
+```
+
+![reading and writing files in /env and /dev](pictures/files.png)
+
+| File or command | What it is |
+|---|---|
+| `/env/user` | the user name, `glenda` |
+| `/dev/label` | the name of the window |
+| `/dev/snarf` | the clipboard ("snarf" is the Plan 9 word for copy) |
+| `ns` | lists which folders are joined into which (the namespace) |
+
+### 10 PRINT
+
+```
+awk 'BEGIN{srand(); for(i=0;i<1200;i++) printf (rand()<.5?"/":"\\")}'; echo
+```
+
+![a maze of / and \ characters](pictures/10print.png)
+
+The window is filled with a maze of 1200 random `/` and `\` characters.
+
+### A C program
+
+Copy all six lines and paste them into the terminal:
+
+```
+cat >hello.c <<'EOF'
+#include <u.h>
+#include <libc.h>
+void main(void){ print("hello from C\n"); exits(nil); }
+EOF
+8c hello.c && 8l -o hello hello.8 && ./hello
+```
+
+![the C program is compiled and prints hello from C](pictures/c-program.png)
+
+| Step | What it does |
+|---|---|
+| `cat >hello.c <<'EOF'` … `EOF` | writes the lines in between into the file `hello.c` |
+| `8c hello.c` | compiles `hello.c` into `hello.8` (8 is the Plan 9 code for the 386 processor) |
+| `8l -o hello hello.8` | links `hello.8` into the program `hello` |
+| `./hello` | runs the program |
+
+### Programs in their own windows
+
+```
+window -r 640 20 1010 380 games/catclock
+window -r 20 440 620 750 paint
+window -r 640 390 1010 750 games/mines
+```
+
+![a cat clock, paint and minesweeper in three windows](pictures/windows.png)
+
+- The four numbers are the corners of the new window: left, top, right, bottom.
+- Keys go to the new window. Click the terminal again before typing the next command,
+  or put several commands on one line with `;` between them.
+- More games: `sokoban`, `sudoku`, `mahjongg`, `4s`, `5s`, `glendy`, `memo`, `mandel`, `juggle`.
+  `lc /bin/games` lists all of them.
+
+### acme
+
+```
+window -r 20 20 1004 748 acme /sys/doc
+```
+
+![acme with the folder /sys/doc open](pictures/acme.png)
+
+acme is the text editor of Plan 9. The original Plan 9 papers are in `/sys/doc`.
+
+- Middle-click (Alt+click) a word to run it as a command, for example `Del` closes a file.
+- Right-click (Cmd+click) a file name to open it.
+- `sam hello.c` opens the other Plan 9 editor.
+
+### Windows with the mouse
+
+Right-click (Cmd+click) the grey background and choose **New**, then drag a rectangle.
+A new terminal is opened in the rectangle. The same menu has **Resize**, **Move**,
+**Delete** and **Hide**.
+
+### Known problems
+
+- `fortune` prints an error.
+- `games/life` opens nothing.
+- `games/doom` needs a game file that is not on the CD.
+- After `cat /dev/wctl` is run a second time, the window waits and nothing can be typed.
+  Press Delete (fn + delete on a Mac laptop) to stop it. Delete stops any program in the terminal.
+- The PC has no network.
+
 ## Saving
 
 Files can be written anywhere in the home folder `/usr/glenda`. They are kept in memory,
@@ -39,6 +165,7 @@ or keep your programs in a text file on your computer and paste them in.
 | `bios/` | SeaBIOS and the VGA BIOS from the v86 repository (LGPL). |
 | `images/9front/` | The 9front CD (`9front-11952.386.iso`), split into 472 compressed parts of 1 MB. Only the parts that are needed are downloaded, when they are needed. |
 | `images/9front-state.bin.zst` | The saved PC with Plan 9 running (5.6 MB). |
+| `pictures/` | The screenshots in this README. |
 | `setup.sh` | Splits a 9front CD image into the parts in `images/9front/`. |
 | `make-state.py` | Makes a new saved state. |
 
